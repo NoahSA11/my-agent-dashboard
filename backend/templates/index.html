@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Agent Guardrail — Security Console</title>
+    <meta name="description" content="Human-in-the-loop security console for AI agent request interception and approval.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        /* ── Design tokens (Superhuman / DESIGN.md) ──────────────────────── */
+        :root {
+            --primary:       #1b1938;
+            --primary-deep:  #0e0c1f;
+            --on-primary:    #ffffff;
+            --ink:           #292827;
+            --ink-mute:      #73706d;
+            --ink-faint:     #9a9794;
+            --canvas:        #ffffff;
+            --canvas-soft:   #fafaf8;
+            --violet-soft:   #c9b4fa;
+            --teal-deep:     #0e3030;
+            --teal-mid:      #155555;
+            --hairline:      #e8e4dd;
+            --hairline-dark: #3f3a52;
+            --on-dark-mute:  #bcbac9;
+            --on-dark-faint: #5a5772;
+
+            --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            --mono: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+            --ease: cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        html { scroll-behavior: smooth; }
+
+        body {
+            background: var(--canvas);
+            color: var(--ink);
+            font-family: var(--sans);
+            font-size: 16px;
+            font-weight: 460;
+            line-height: 1.5;
+            min-height: 100dvh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* ── Header (nav-bar-dark) ───────────────────────────────────────── */
+
+        .site-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 16px 32px;
+            background: var(--primary);
+            position: sticky;
+            top: 0;
+            z-index: 10;
+        }
+
+        .wordmark {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 16px;
+            font-weight: 540;
+            color: var(--on-primary);
+            letter-spacing: -0.025em;
+        }
+
+        .wordmark-icon { color: var(--violet-soft); flex-shrink: 0; }
+
+        .header-right {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        /* Pending count badge — pill on dark */
+        .pending-badge {
+            display: none;
+            align-items: center;
+            justify-content: center;
+            min-width: 22px;
+            height: 22px;
+            padding: 0 7px;
+            font-size: 12px;
+            font-weight: 540;
+            color: var(--primary);
+            background: var(--violet-soft);
+            border-radius: 9999px;
+        }
+        .pending-badge.visible { display: flex; }
+
+        /* Live pill — button-on-dark-pill */
+        .live-pill {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 14px;
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--primary);
+            background: var(--violet-soft);
+            border-radius: 9999px;
+        }
+
+        /* ── Pulse animation ─────────────────────────────────────────────── */
+
+        .pulse-dot {
+            position: relative;
+            width: 7px;
+            height: 7px;
+            flex-shrink: 0;
+        }
+        .pulse-dot::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: 50%;
+            animation: pd-core 2.4s ease-in-out infinite;
+        }
+        .pulse-dot::after {
+            content: '';
+            position: absolute;
+            inset: -4px;
+            border-radius: 50%;
+            border: 1px solid;
+            opacity: 0;
+            animation: pd-ring 2.4s ease-out infinite;
+        }
+
+        /* Dot color contexts */
+        .live-pill .pulse-dot::before  { background: var(--primary); }
+        .live-pill .pulse-dot::after   { border-color: var(--primary); }
+
+        .status-bar .pulse-dot::before { background: var(--ink-faint); }
+        .status-bar .pulse-dot::after  { border-color: var(--ink-faint); }
+
+        .status-bar.intercepted .pulse-dot::before { background: var(--violet-soft); }
+        .status-bar.intercepted .pulse-dot::after  { border-color: var(--violet-soft); }
+
+        @keyframes pd-core {
+            0%, 100% { opacity: 1;   transform: scale(1);   }
+            50%       { opacity: 0.5; transform: scale(0.8); }
+        }
+        @keyframes pd-ring {
+            0%   { opacity: 0.6; transform: scale(0.5); }
+            100% { opacity: 0;   transform: scale(2.2); }
+        }
+
+        /* ── Main ────────────────────────────────────────────────────────── */
+
+        main {
+            flex: 1;
+            max-width: 760px;
+            width: 100%;
+            margin: 0 auto;
+            padding: 40px 32px 64px;
+        }
+
+        /* ── Page title ──────────────────────────────────────────────────── */
+
+        .page-title { margin-bottom: 32px; }
+
+        .page-title h1 {
+            font-size: 28px;
+            font-weight: 540;
+            color: var(--ink);
+            letter-spacing: -0.63px;
+            line-height: 1.14;
+            margin-bottom: 6px;
+        }
+
+        .page-title p {
+            font-size: 14px;
+            font-weight: 460;
+            color: var(--ink-mute);
+            line-height: 1.4;
+        }
+
+        /* ── Status bar ──────────────────────────────────────────────────── */
+
+        .status-bar {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 16px;
+            background: var(--canvas-soft);
+            border: 1px solid var(--hairline);
+            border-radius: 8px;
+            margin-bottom: 16px;
+            font-size: 14px;
+            font-weight: 540;
+            color: var(--ink-mute);
+            transition:
+                background 200ms var(--ease),
+                border-color 200ms var(--ease),
+                color 200ms var(--ease);
+        }
+
+        .status-bar.intercepted {
+            background: var(--primary);
+            border-color: var(--primary);
+            color: var(--on-primary);
+        }
+
+        /* ── Action zone (card-pricing-featured — inverted indigo) ───────── */
+
+        .action-zone {
+            background: var(--primary);
+            border: 1px solid var(--hairline-dark);
+            border-radius: 12px;
+            padding: 24px;
+            margin-bottom: 16px;
+            opacity: 0;
+            transform: translateY(-8px);
+            pointer-events: none;
+            visibility: hidden;
+            transition:
+                opacity 240ms var(--ease),
+                transform 240ms var(--ease),
+                visibility 0s linear 240ms;
+        }
+
+        .action-zone.visible {
+            opacity: 1;
+            transform: translateY(0);
+            pointer-events: all;
+            visibility: visible;
+            transition:
+                opacity 240ms var(--ease),
+                transform 240ms var(--ease),
+                visibility 0s linear 0s;
+        }
+
+        /* Intercept badge */
+        .az-label {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 14px;
+        }
+
+        .az-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            font-size: 12px;
+            font-weight: 540;
+            color: var(--primary);
+            background: var(--violet-soft);
+            padding: 3px 10px;
+            border-radius: 9999px;
+        }
+
+        /* Command block */
+        .intercepted-cmd {
+            font-family: var(--mono);
+            font-size: 13px;
+            line-height: 1.65;
+            background: var(--primary-deep);
+            border: 1px solid var(--hairline-dark);
+            border-radius: 6px;
+            padding: 12px 14px;
+            color: var(--on-primary);
+            word-break: break-all;
+            white-space: pre-wrap;
+            margin-bottom: 14px;
+        }
+
+        /* Reason input — text-input on dark surface */
+        .reason-input {
+            width: 100%;
+            padding: 10px 12px;
+            font-family: var(--sans);
+            font-size: 16px;
+            font-weight: 460;
+            background: transparent;
+            border: 1px solid var(--hairline-dark);
+            border-radius: 6px;
+            color: var(--on-primary);
+            outline: none;
+            margin-bottom: 14px;
+            transition: border-color 150ms var(--ease), box-shadow 150ms var(--ease);
+        }
+
+        .reason-input::placeholder { color: var(--on-dark-faint); }
+
+        .reason-input:focus {
+            border-color: var(--violet-soft);
+            box-shadow: 0 0 0 3px rgba(201, 180, 250, 0.15);
+        }
+
+        .action-buttons { display: flex; gap: 9px; }
+
+        /* ── Buttons ─────────────────────────────────────────────────────── */
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 10px 20px;
+            font-family: var(--sans);
+            font-size: 16px;
+            font-weight: 700;
+            line-height: 1.0;
+            letter-spacing: 0;
+            border-radius: 8px;
+            border: 1px solid transparent;
+            cursor: pointer;
+            user-select: none;
+            transition:
+                background 140ms var(--ease),
+                border-color 140ms var(--ease),
+                box-shadow 140ms var(--ease),
+                transform 100ms var(--ease);
+        }
+
+        .btn:focus-visible {
+            outline: 2px solid var(--violet-soft);
+            outline-offset: 3px;
+        }
+
+        .btn:active { transform: scale(0.97) translateY(1px); }
+
+        /* Approve — white on dark (button-on-teal pattern) */
+        .btn-approve {
+            background: var(--canvas);
+            color: var(--primary);
+            border-color: var(--canvas);
+        }
+
+        .btn-approve:hover {
+            background: var(--canvas-soft);
+            box-shadow: 0 2px 12px rgba(0, 0, 0, 0.2);
+        }
+
+        /* Deny — ghost on dark */
+        .btn-deny {
+            background: transparent;
+            color: var(--on-dark-mute);
+            border-color: var(--hairline-dark);
+        }
+
+        .btn-deny:hover {
+            background: rgba(255, 255, 255, 0.06);
+            border-color: var(--on-dark-mute);
+            color: var(--on-primary);
+        }
+
+        /* ── Console (card-feature-light) ───────────────────────────────── */
+
+        .console-wrap {
+            background: var(--canvas);
+            border: 1px solid var(--hairline);
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+        }
+
+        .console-titlebar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 10px 16px;
+            background: var(--canvas-soft);
+            border-bottom: 1px solid var(--hairline);
+        }
+
+        .console-label {
+            font-size: 12px;
+            font-weight: 540;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            color: var(--ink-faint);
+        }
+
+        .console-dots { display: flex; gap: 5px; }
+
+        .console-dot {
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: var(--hairline);
+        }
+
+        .console-body {
+            font-family: var(--mono);
+            font-size: 12px;
+            line-height: 1.75;
+            padding: 14px 16px;
+            min-height: 160px;
+            max-height: 260px;
+            overflow-y: auto;
+        }
+
+        .console-body::-webkit-scrollbar         { width: 3px; }
+        .console-body::-webkit-scrollbar-track   { background: transparent; }
+        .console-body::-webkit-scrollbar-thumb   { background: var(--hairline); border-radius: 2px; }
+
+        .log-entry {
+            display: flex;
+            gap: 14px;
+            padding: 1px 0;
+        }
+
+        .log-ts {
+            flex-shrink: 0;
+            color: var(--ink-faint);
+            font-size: 11px;
+            padding-top: 2px;
+            min-width: 62px;
+        }
+
+        .log-msg           { flex: 1; color: var(--ink-mute); }
+        .log-msg.idle      { color: var(--ink-faint); }
+        .log-msg.info      { color: var(--ink-mute); }
+        .log-msg.intercept { color: var(--primary); font-weight: 540; }
+        .log-msg.approve   { color: var(--teal-mid); font-weight: 540; }
+        .log-msg.deny      { color: var(--ink); }
+        .log-msg.error     { color: var(--ink-mute); font-style: italic; }
+
+        /* ── Footer (footer-light) ───────────────────────────────────────── */
+
+        .site-footer {
+            padding: 16px 32px;
+            border-top: 1px solid var(--hairline);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 14px;
+            font-weight: 460;
+            color: var(--ink-faint);
+        }
+    </style>
+</head>
+<body>
+
+<header class="site-header">
+    <div class="wordmark">
+        <svg class="wordmark-icon" width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true">
+            <path d="M8.5 1.5L15 5.2V11.8L8.5 15.5L2 11.8V5.2L8.5 1.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+            <circle cx="8.5" cy="8.5" r="2.2" fill="currentColor"/>
+        </svg>
+        Agent Guardrail
+    </div>
+    <div class="header-right">
+        <span id="pendingBadge" class="pending-badge" aria-label="Pending requests"></span>
+        <div class="live-pill" aria-label="Live monitoring active">
+            <div class="pulse-dot"></div>
+            Live
+        </div>
+    </div>
+</header>
+
+<main>
+    <div class="page-title">
+        <h1>Security console</h1>
+        <p>Human-in-the-loop agent request interception and approval</p>
+    </div>
+
+    <div class="status-bar" id="statusBar" role="status" aria-live="polite">
+        <div class="pulse-dot"></div>
+        <span id="statusText">Scanning agent queue…</span>
+    </div>
+
+    <div id="actionZone" class="action-zone" role="alert" aria-label="Agent request intercepted">
+        <div class="az-label">
+            <span class="az-badge">
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                    <path d="M5 1L9 3.5V6.5L5 9L1 6.5V3.5L5 1Z" stroke="currentColor" stroke-width="1.2"/>
+                    <line x1="5" y1="3" x2="5" y2="5.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                    <circle cx="5" cy="7" r="0.7" fill="currentColor"/>
+                </svg>
+                Intercepted
+            </span>
+        </div>
+
+        <div class="intercepted-cmd" id="interceptedCommand" aria-label="Intercepted command">—</div>
+
+        <input
+            id="decisionReason"
+            class="reason-input"
+            type="text"
+            placeholder="Add a note (optional) — shown in activity log"
+            aria-label="Decision reason"
+        >
+
+        <div class="action-buttons">
+            <button class="btn btn-approve" onclick="respond('approve')">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                    <path d="M2 6.5L4.5 9L10 3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                Approve
+            </button>
+            <button class="btn btn-deny" onclick="respond('deny')">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                    <path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                </svg>
+                Deny
+            </button>
+        </div>
+    </div>
+
+    <div class="console-wrap" role="log" aria-label="Activity log" aria-live="polite">
+        <div class="console-titlebar" aria-hidden="true">
+            <span class="console-label">Activity log</span>
+            <div class="console-dots">
+                <div class="console-dot"></div>
+                <div class="console-dot"></div>
+                <div class="console-dot"></div>
+            </div>
+        </div>
+        <div class="console-body" id="logConsole"></div>
+    </div>
+</main>
+
+<footer class="site-footer">
+    <span>agent-guardrail</span>
+    <span>localhost:5000</span>
+</footer>
+
+<script>
+    let currentCommandId = null;
+    let pendingCount = 0;
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    function ts() {
+        return new Date().toLocaleTimeString('en-US', {
+            hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit'
+        });
+    }
+
+    function log(message, type = 'info') {
+        const console = document.getElementById('logConsole');
+        const entry = document.createElement('div');
+        entry.className = 'log-entry';
+        entry.innerHTML =
+            `<span class="log-ts">${ts()}</span>` +
+            `<span class="log-msg ${type}">${message}</span>`;
+        console.appendChild(entry);
+        console.scrollTop = console.scrollHeight;
+    }
+
+    function setStatus(text, intercepted = false) {
+        document.getElementById('statusText').textContent = text;
+        document.getElementById('statusBar').classList.toggle('intercepted', intercepted);
+    }
+
+    function updateBadge(count) {
+        const badge = document.getElementById('pendingBadge');
+        if (count > 0) {
+            badge.textContent = count;
+            badge.classList.add('visible');
+        } else {
+            badge.classList.remove('visible');
+        }
+    }
+
+    // ── Boot ──────────────────────────────────────────────────────────────────
+
+    log('System idle. Awaiting incoming agent requests.', 'idle');
+
+    // ── Poll queue ────────────────────────────────────────────────────────────
+
+    async function scanQueue() {
+        if (currentCommandId) return;
+
+        try {
+            const res  = await fetch('/queue');
+            const data = await res.json();
+
+            if (data.has_command) {
+                currentCommandId = data.command_id;
+
+                document.getElementById('interceptedCommand').textContent = data.command;
+                document.getElementById('actionZone').classList.add('visible');
+                document.getElementById('decisionReason').value = '';
+                document.getElementById('decisionReason').focus();
+
+                setStatus('Request intercepted — awaiting your decision', true);
+                updateBadge(++pendingCount);
+                log(`Intercepted: ${data.command}`, 'intercept');
+            }
+        } catch {
+            log('Connection lost. Is the Flask server running on :5000?', 'error');
+            setStatus('Connection error — check server');
+        }
+    }
+
+    // ── Respond ───────────────────────────────────────────────────────────────
+
+    async function respond(action) {
+        if (!currentCommandId) return;
+
+        const rid    = currentCommandId;
+        const reason = document.getElementById('decisionReason').value.trim();
+
+        document.getElementById('actionZone').classList.remove('visible');
+        setStatus('Sending decision…', false);
+        currentCommandId = null;
+        updateBadge(--pendingCount);
+
+        try {
+            await fetch(`/approve/${rid}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action, reason }),
+            });
+
+            const label = action === 'approve' ? 'APPROVED' : 'DENIED';
+            const note  = reason ? ` — "${reason}"` : '';
+            log(`Decision: ${label}${note}`, action === 'approve' ? 'approve' : 'deny');
+            setStatus('Scanning agent queue…', false);
+        } catch {
+            log('Failed to deliver decision to server.', 'error');
+            setStatus('Error — check server connection', false);
+        }
+    }
+
+    // ── Keyboard shortcuts ────────────────────────────────────────────────────
+
+    document.addEventListener('keydown', (e) => {
+        if (!currentCommandId) return;
+        if (document.activeElement?.id === 'decisionReason') return;
+        if (e.key === 'Enter' || e.key === 'a') respond('approve');
+        if (e.key === 'd'     || e.key === 'Escape') respond('deny');
+    });
+
+    setInterval(scanQueue, 1000);
+</script>
+</body>
+</html>
