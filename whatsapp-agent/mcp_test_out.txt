@@ -1,0 +1,6 @@
+The result came back empty — the WhatsApp MCP returned no chats. This likely means:
+
+1. **WhatsApp isn't connected** — the MCP server may not have an active WhatsApp session linked.
+2. **No chats are accessible** — the bridge/integration may need to be authenticated or re-paired.
+
+You may need to check that your WhatsApp MCP server is properly set up and authenticated (e.g., QR code scanned if using whatsapp-web.js or a similar bridge). Would you like help troubleshooting the connection?
